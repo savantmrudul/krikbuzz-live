@@ -1,0 +1,92 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  name         String
+  password     String
+  role         Role         @default(FAN)
+  createdAt    DateTime     @default(now())
+  predictions  Prediction[]
+  chats        Chat[]
+}
+
+enum Role {
+  FAN
+  ADMIN
+}
+
+model Match {
+  id          String       @id @default(cuid())
+  title       String
+  team1       String
+  team2       String
+  status      MatchStatus  @default(SCHEDULED)
+  currentInnings Int       @default(1)
+  createdAt   DateTime     @default(now())
+  balls       Ball[]
+  predictions Prediction[]
+  chats       Chat[]
+}
+
+enum MatchStatus {
+  SCHEDULED
+  LIVE
+  COMPLETED
+}
+
+model Ball {
+  id          String   @id @default(cuid())
+  matchId     String
+  seq         Int
+  innings     Int
+  over        Int
+  ball        Int
+  batsmanName String
+  bowlerName  String
+  runs        Int
+  extras      Int      @default(0)
+  extraType   String?
+  wicket      Boolean  @default(false)
+  wicketType  String?
+  wicketPlayer String?
+  commentary  String
+  createdAt   DateTime @default(now())
+  match       Match    @relation(fields: [matchId], references: [id])
+
+  @@unique([matchId, seq])
+  @@index([matchId, seq])
+}
+
+model Prediction {
+  id        String   @id @default(cuid())
+  userId    String
+  matchId   String
+  innings   Int
+  over      Int
+  bucket    String
+  correct   Boolean?
+  score     Int      @default(0)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id])
+  match     Match    @relation(fields: [matchId], references: [id])
+
+  @@unique([userId, matchId, innings, over])
+}
+
+model Chat {
+  id        String   @id @default(cuid())
+  matchId   String
+  userId    String
+  text      String
+  createdAt DateTime @default(now())
+  match     Match    @relation(fields: [matchId], references: [id])
+  user      User     @relation(fields: [userId], references: [id])
+}
