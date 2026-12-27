@@ -22,7 +22,8 @@ export function PredictionPanel({ matchId, currentInnings, currentOver, overStar
   const [error, setError] = useState<string | null>(null);
   const [lastPredictedOver, setLastPredictedOver] = useState<number | null>(null);
 
-  const nextOver = currentOver + 1;
+  // currentOver is the zero-based index of the next unstarted over.
+  const nextOver = currentOver;
 
   // Reset if over changed
   if (lastPredictedOver !== null && lastPredictedOver !== nextOver) {
@@ -74,7 +75,7 @@ export function PredictionPanel({ matchId, currentInnings, currentOver, overStar
         </div>
         <div className="bg-green-950/30 border border-green-500/30 rounded-xl p-3 text-center">
           <p className="text-sm text-green-400 font-medium">
-            You predicted <strong>{selected}</strong> runs for Over {nextOver}
+            You predicted <strong>{selected}</strong> runs for Over {nextOver + 1}
           </p>
           <p className="text-xs text-[#5a8ab4] mt-1">Results after the over ends · 10pts exact · 3pts adjacent</p>
         </div>

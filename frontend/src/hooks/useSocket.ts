@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef } from "react";
 
 type Handlers = {
   onBall?: (ball: Record<string, unknown>) => void;
@@ -7,99 +7,54 @@ type Handlers = {
   onInningsSummary?: (data: Record<string, unknown>) => void;
   onLeaderboardUpdate?: () => void;
   onMatchComplete?: () => void;
+  onReset?: (data: Record<string, unknown>) => void;
+  onDisconnected?: () => void;
 };
 
-/** Build the WebSocket URL using the current window.location so it works both
- *  locally (localhost:4000 via Vite proxy) and on the deployed domain. */
-function buildWsUrl(matchId: string, since: number): string {
-  if (typeof window === "undefined") return "";
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const host = window.location.host; // e.g. "localhost:5173" or "krikbuzz.up.railway.app"
-  return `${proto}//${host}/ws?matchId=${encodeURIComponent(matchId)}&since=${since}`;
-}
-
-export function useSocket(
-  matchId: string | null,
-  lastSeq: number,
-  handlers: Handlers
-) {
-  const wsRef = useRef<WebSocket | null>(null);
-  const handlersRef = useRef(handlers);
-  handlersRef.current = handlers;
-  const lastSeqRef = useRef(lastSeq);
-  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const reconnectDelayRef = useRef(1000);
-  const unmountedRef = useRef(false);
-
-  const connect = useCallback(() => {
-    if (!matchId || unmountedRef.current) return;
-
-    const url = buildWsUrl(matchId, lastSeqRef.current);
-    const ws = new WebSocket(url);
-    wsRef.current = ws;
-
-    ws.onmessage = (ev) => {
-      let msg: Record<string, unknown>;
-      try { msg = JSON.parse(ev.data as string); } catch { return; }
-
-      switch (msg.type) {
-        case "ball":
-          handlersRef.current.onBall?.(msg);
-          break;
-        case "chat":
-          handlersRef.current.onChat?.(msg);
-          break;
-        case "connected":
-          handlersRef.current.onConnected?.(msg);
-          reconnectDelayRef.current = 1000; // reset backoff on success
-          break;
-        case "innings_summary":
-          handlersRef.current.onInningsSummary?.(msg);
-          break;
-        case "leaderboard_update":
-          handlersRef.current.onLeaderboardUpdate?.();
-          break;
-        case "match_complete":
-          handlersRef.current.onMatchComplete?.();
-          break;
-        case "commentary_update":
-          // Commentary update — route to onBall with partial flag
-          handlersRef.current.onBall?.({ ...msg, _commentaryUpdate: true });
-          break;
-      }
-    };
-
-    ws.onclose = () => {
-      if (unmountedRef.current) return;
-      // Exponential backoff: 1s → 2s → 4s → 8s → max 15s
-      const delay = reconnectDelayRef.current;
-      reconnectDelayRef.current = Math.min(delay * 2, 15000);
-      reconnectTimerRef.current = setTimeout(connect, delay);
-    };
-
-    ws.onerror = () => {
-      ws.close(); // triggers onclose → reconnect
-    };
-  }, [matchId]);
-
+export function useSocket(matchId: string | null, initialSeq: number, handlers: Handlers) {
+  const callbacks = useRef(handlers);
+  callbacks.current = handlers;
   useEffect(() => {
     if (!matchId) return;
-    unmountedRef.current = false;
-    connect();
-
-    return () => {
-      unmountedRef.current = true;
-      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-      wsRef.current?.close();
+    let lastSeq = initialSeq;
+    let socket: WebSocket | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    let delay = 1000;
+    const connect = () => {
+      if (stopped) return;
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      socket = new WebSocket(proto + "//" + location.host + "/ws?matchId=" + encodeURIComponent(matchId) + "&since=" + lastSeq);
+      socket.onmessage = (event) => {
+        let msg: Record<string, unknown>;
+        try { msg = JSON.parse(event.data as string); } catch { return; }
+        switch (msg.type) {
+          case "ball":
+            if (typeof msg.seq === "number" && msg.seq > lastSeq) {
+              lastSeq = msg.seq;
+              callbacks.current.onBall?.(msg);
+            }
+            break;
+          case "commentary_update": callbacks.current.onBall?.({ ...msg, _commentaryUpdate: true }); break;
+          case "chat": callbacks.current.onChat?.(msg); break;
+          case "connected": delay = 1000; callbacks.current.onConnected?.(msg); break;
+          case "innings_summary": callbacks.current.onInningsSummary?.(msg); break;
+          case "leaderboard_update": callbacks.current.onLeaderboardUpdate?.(); break;
+          case "match_complete": callbacks.current.onMatchComplete?.(); break;
+          case "match_reset": callbacks.current.onReset?.(msg); break;
+        }
+      };
+      socket.onclose = () => {
+        if (stopped) return;
+        callbacks.current.onDisconnected?.();
+        timer = setTimeout(connect, delay);
+        delay = Math.min(delay * 2, 15000);
+      };
+      socket.onerror = () => socket?.close();
     };
-  }, [matchId, connect]);
-
-  // Expose a manual reconnect that sends a new since= value
-  const reconnect = useCallback((newSeq: number) => {
-    lastSeqRef.current = newSeq;
-    if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-    wsRef.current?.close(); // triggers onclose → connect with updated since
-  }, []);
-
-  return { reconnect };
+    connect();
+    return () => { stopped = true; if (timer) clearTimeout(timer); socket?.close(); };
+    // The initial cursor is captured once per match connection.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [matchId]);
 }

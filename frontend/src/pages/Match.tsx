@@ -13,6 +13,7 @@ type TabId = "feed" | "predict" | "chat" | "ask";
 
 interface Ball {
   seq: number;
+  cycle?: number;
   innings: number;
   over: number;
   ball: number;
@@ -45,6 +46,7 @@ interface MatchData {
   team1: string;
   team2: string;
   status: string;
+  currentCycle?: number;
 }
 
 type ChatMessage = {
@@ -74,6 +76,7 @@ export function Match() {
   const [leaderboardRefresh, setLeaderboardRefresh] = useState(0);
   const [newChatMessage, setNewChatMessage] = useState<ChatMessage | null>(null);
   const lastSeqRef = useRef(0);
+  const cycleRef = useRef(0);
   const user = getUser();
 
   // Online/offline detection
@@ -114,19 +117,26 @@ export function Match() {
   useEffect(() => {
     if (!id) return;
     setLoading(true);
-    Promise.all([
-      api.get<{ match: MatchData; scorecard: Record<string, ScorecardInnings> }>(`/api/matches/${id}`),
-      api.get<{ balls: Ball[] }>(`/api/matches/${id}/balls?since=0`),
-    ])
-      .then(([matchRes, ballsRes]) => {
-        setMatch(matchRes.match);
-        setScorecard(matchRes.scorecard);
-        const sorted = [...ballsRes.balls].sort((a, b) => a.seq - b.seq);
+    let cancelled = false;
+    setError(null);
+    lastSeqRef.current = 0;
+    const load = async () => {
+      try {
+        const result = await api.get<{ match: MatchData; scorecard: Record<string, ScorecardInnings>; latestSeq: number }>("/api/matches/" + id);
+        const cycle = result.match.currentCycle ?? 0;
+        const feed = await api.get<{ balls: Ball[] }>("/api/matches/" + id + "/balls?since=0&cycle=" + cycle);
+        if (cancelled) return;
+        cycleRef.current = cycle;
+        setMatch(result.match);
+        setScorecard(result.scorecard);
+        const sorted = [...feed.balls].sort((a, b) => a.seq - b.seq);
         setBalls(sorted);
-        if (sorted.length > 0) lastSeqRef.current = sorted[sorted.length - 1].seq;
-      })
-      .catch(() => setError("Failed to load match"))
-      .finally(() => setLoading(false));
+        lastSeqRef.current = sorted.at(-1)?.seq ?? result.latestSeq ?? 0;
+      } catch { if (!cancelled) setError("Failed to load match"); }
+      finally { if (!cancelled) setLoading(false); }
+    };
+    void load();
+    return () => { cancelled = true; };
   }, [id]);
 
   const computeClientScorecard = useCallback((allBalls: Ball[]) => {
@@ -156,7 +166,15 @@ export function Match() {
   const handleBall = useCallback((data: Record<string, unknown>) => {
     const ball = data as unknown as Ball;
     if (!ball.seq) return;
+    if (data._commentaryUpdate) {
+      setBalls(prev => prev.map(b => b.seq === ball.seq ? { ...b, commentary: ball.commentary } : b));
+      return;
+    }
+    if ((ball.cycle ?? 0) < cycleRef.current) return;
+    if ((ball.cycle ?? 0) > cycleRef.current) cycleRef.current = ball.cycle!;
+    lastSeqRef.current = Math.max(lastSeqRef.current, ball.seq);
     setBalls((prev) => {
+      prev = prev.filter(b => (b.cycle ?? 0) === cycleRef.current);
       if (prev.some((b) => b.seq === ball.seq)) return prev;
       const next = [...prev, ball].sort((a, b) => a.seq - b.seq);
       lastSeqRef.current = next[next.length - 1].seq;
@@ -182,18 +200,24 @@ export function Match() {
     setLeaderboardRefresh((n) => n + 1);
   }, []);
 
-  useSocket(id || null, lastSeqRef.current, {
+  useSocket(!loading && !error ? id || null : null, lastSeqRef.current, {
     onBall: handleBall,
     onChat: handleChat,
     onConnected: handleConnected,
     onInningsSummary: handleInningsSummary,
     onLeaderboardUpdate: handleLeaderboardUpdate,
+    onDisconnected: () => setConnected(false),
+    onReset: (data) => {
+      if (typeof data.cycle === "number" && data.cycle > cycleRef.current) {
+        cycleRef.current = data.cycle; setBalls([]); setScorecard({}); setInningsSummary(null);
+      }
+    },
   });
 
   const lastBall = balls.length > 0 ? balls[balls.length - 1] : null;
   const currentInnings = lastBall?.innings || 1;
-  const currentOver = lastBall?.over || 0;
-  const overStarted = balls.some((b) => b.innings === currentInnings && b.over === currentOver + 1);
+  const currentOver = lastBall ? lastBall.over + 1 : 0;
+  const overStarted = false;
 
   if (loading) {
     return (

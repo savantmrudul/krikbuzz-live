@@ -1,153 +1,67 @@
-# KrikBuzz Live 🏏
+# KrikBuzz Live
 
-> Real-time cricket match centre — live scores, AI commentary, fan predictions, chat, and "Ask the Match".  
-> Built for India AI Open Round 2.
+A mobile-first cricket match centre with a continuously running demo, ball-by-ball replay, predictions, leaderboards, fan chat and grounded match questions.
 
----
+## Run locally
 
-## Live links
+Use Node.js 22.12 or newer and PostgreSQL.
 
-| | URL |
-|---|---|
-| **App** | https://krikbuzz.up.railway.app |
-| **API health** | https://krikbuzz.up.railway.app/api/health |
-| **Demo match** | https://krikbuzz.up.railway.app/match/demo |
-
----
-
-## Test logins
-
-| Role | Email | Password |
-|---|---|---|
-| Fan | fan@krikbuzz.live | Fan@123456 |
-| Admin | admin@krikbuzz.live | Admin@123456 |
-
-The admin can call `POST /api/matches/demo/simulate` to start/stop the simulator. Fans get `403`.
-
----
-
-## Quick setup
-
-### Prerequisites
-- Node 18+
-- PostgreSQL (Neon free tier works)
-- Groq API key (free at console.groq.com)
-
-### 1. Clone & install
-
-```bash
-git clone https://github.com/your-username/krikbuzz-live
-cd krikbuzz-live
+~~~sh
 npm run install:all
-```
-
-### 2. Configure environment
-
-```bash
 cp backend/.env.example backend/.env
-# Fill in DATABASE_URL, JWT_SECRET, GROQ_API_KEY
-```
-
-### 3. Set up the database
-
-```bash
-npm run db:push     # creates all tables
-npm run seed        # creates demo match + test users
-```
-
-### 4. Run locally
-
-```bash
-# Terminal 1 — backend (port 4000)
+# Set DATABASE_URL, a random JWT_SECRET, and GROQ_API_KEY or GEMINI_API_KEY.
+npm run db:push
+npm run seed
 npm run dev:backend
+~~~
 
-# Terminal 2 — frontend (port 5173, proxied to 4000)
-npm run dev:frontend
-```
+In a second terminal, run npm run dev:frontend and open http://localhost:5173. The Vite proxy forwards API and WebSocket traffic to port 4000. On Windows PowerShell, use Copy-Item backend/.env.example backend/.env.
 
-Open http://localhost:5173
+For a single production-style server, run npm run build and npm start. The server serves the built frontend and API from the same origin.
 
-### 5. Single-URL production build
+## Test accounts
 
-The backend serves the built frontend statically — one Railway deployment handles everything.
+Local seed accounts are fan@krikbuzz.live / Fan@123456 and admin@krikbuzz.live / Admin@123456. In production, set NODE_ENV=production. The admin is seeded only when ADMIN_SEED_PASSWORD is set. Use a private password and never publish it. The fan account is for demonstration only.
 
-```bash
-npm run build           # builds frontend/dist and backend/dist
-# Railway runs: prisma db push && node dist/index.js
-```
+## Tests
 
----
+~~~sh
+npm test --prefix backend
+npm run build
+~~~
 
-## .env.example
+The tests use a mocked database and real local HTTP and WebSocket connections. They cover auth roles, prediction locking and duplicates, moderation, rate limits, score calculation, ordered replay and 50-client fan-out. Run a separate live check against your own deployment before submitting. The audit.mjs script creates a test account and chat messages on the target server.
 
-```
-DATABASE_URL=postgresql://user:password@host:5432/krikbuzz
-JWT_SECRET=your-32-char-secret-here
-GROQ_API_KEY=gsk_your_groq_key_here
-PORT=4000
-```
+## API
 
----
+- GET /api/health
+- POST /api/auth/signup with email, password and name
+- POST /api/auth/login with email and password
+- GET /api/matches
+- GET /api/matches/:id/balls?since=0
+- WebSocket /ws?matchId=demo&since=0
+- POST /api/matches/:id/predictions with innings, over and bucket
+- GET /api/matches/:id/leaderboard
+- GET and POST /api/matches/:id/chat with text for POST
+- POST /api/matches/:id/ask with question
+- POST /api/matches/:id/simulate with admin bearer token
 
-## Feature status
-
-| Req | Feature | Status |
-|---|---|---|
-| M1 | Auth — signup, login, roles (FAN/ADMIN) | ✅ |
-| M2 | Live feed — sequenced balls, scorecard (runs/wickets/overs/RR) | ✅ |
-| M3 | Realtime — native WebSocket, <1ms fan-out to 50 clients, reconnect replay | ✅ |
-| M4 | Predictions — per-over buckets, locking, scoring (10/3 pts), leaderboard | ✅ |
-| M5 | Fan chat — realtime, 5 msg/10s rate limit, AI moderation (422 on abuse) | ✅ |
-| M6a | AI ball commentary — Qwen via Groq, async, never blocks feed | ✅ |
-| M6b | Ask the Match — grounded in Postgres data, refuses unanswerable questions | ✅ |
-| M7 | Mobile-first UI — offline banner, loading/error/empty states, aria-live | ✅ |
-| G1 | Redis pub/sub scaling | 🔧 ioredis installed, adapter wiring optional |
-| G2 | AI innings summary on innings end | ✅ |
-| B1 | Voice "Ask the Match" (SpeechRecognition) | ✅ |
-| B2 | PWA offline scorecard (service worker + localStorage) | ✅ |
-
----
-
-## API contract
-
-```
-GET  /api/health
-POST /api/auth/signup      { email, password, name }
-POST /api/auth/login       { email, password }
-GET  /api/matches
-GET  /api/matches/:id
-GET  /api/matches/:id/balls?since=<seq>
-POST /api/matches/:id/predictions  { innings, over, bucket }
-GET  /api/matches/:id/leaderboard
-GET  /api/matches/:id/chat
-POST /api/matches/:id/chat         { text }
-POST /api/matches/:id/ask          { question }
-POST /api/matches/:id/simulate     (admin only)
-WS   /ws?matchId=<id>&since=<seq>
-```
-
----
-
-## AI usage log
-
-| Feature | Provider | Model | Strategy |
-|---|---|---|---|
-| Ball commentary | Groq | qwen/qwen3.8-27b | Per-ball async prompt; 2s race with deterministic fallback; only fires when clients are connected |
-| Chat moderation | Groq | qwen/qwen3.8-27b | Hardcoded block list first (fast path), then AI for borderline; 3s timeout, fail-open |
-| Ask the Match | Groq | qwen/qwen3.8-27b | Full scorecard + batsmen + bowlers injected; explicit "refuse if not in data" instruction |
-| Innings summary | Groq | qwen/qwen3.8-27b | Fired once at innings end, non-blocking |
-| AI coding assistant | Kiro (Claude) | claude-sonnet | Full codebase generation, debugging, architecture |
-
----
+Over numbers in the API start at zero. Authenticated requests use Authorization: Bearer <token>.
 
 ## Deployment
 
-**Single Railway URL (recommended):**
-1. Connect GitHub repo to Railway
-2. Set env vars (`DATABASE_URL`, `JWT_SECRET`, `GROQ_API_KEY`)
-3. Build command: `npm run install:all && npm run build`
-4. Start command: `npx prisma db push && npx ts-node backend/src/seed.ts && node backend/dist/index.js`
-5. Add Railway Postgres plugin → copy connection string to `DATABASE_URL`
+Connect the public repository to Railway. The root railway.json builds both applications and starts the server. Set DATABASE_URL, JWT_SECRET, NODE_ENV=production, PORT if required, and one working AI provider key. Keep secrets in Railway variables. Use a persistent PostgreSQL database.
 
-**Or separate:**
-- Backend → Railway, Frontend → Vercel (set `VITE_API_URL` to Railway URL)
+For a new database, initialize the schema with npm run db:push before starting the service. For an existing database from the original schema, back it up and apply backend/prisma/upgrades/001_cycles.sql with psql before deploying this revision. The SQL preserves existing balls and predictions. Do not run the upgrade against an unrelated schema.
+
+Seed accounts deliberately with npm run seed against the intended database. Set ADMIN_SEED_PASSWORD privately if an admin is needed. Verify /api/health, /match/demo, login, AI provider access, and reconnect in an incognito window. Keep the service running until 31 January.
+
+## AI usage log
+
+The original project documented Kiro with Claude for initial implementation. Codex reviewed and revised replay ordering, cycle storage, reconnect handling, grounded answers, tests and deployment documentation. Runtime AI uses the configured Groq or Gemini provider for commentary, moderation and fact selection. Provider failures use deterministic commentary and limited question fallbacks. Moderation falls back to local checks.
+
+## Submission summary
+
+KrikBuzz Live provides a live cricket scorecard, ball feed, predictions, chat and grounded match questions.
+React and Express connect through WebSockets and PostgreSQL, with asynchronous AI commentary and ordered replay.
+Next I would add Redis-backed fan-out and shared rate limits, then load-test multiple instances.

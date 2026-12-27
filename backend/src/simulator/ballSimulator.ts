@@ -1,6 +1,6 @@
 import { prisma } from "../lib/prisma";
 import { generateCommentary, generateInningsSummary } from "../ai/gemini";
-import { emitBall, getConnectedCount, resetSeqCache } from "../ws/hub";
+import { emitBall } from "../ws/hub";
 import { computeScorecard, getRunBucket } from "../lib/scorecard";
 import { scoreOverPredictions } from "../routes/predictions";
 
@@ -54,7 +54,7 @@ function buildState(seq: number, maxOvers = 20): SimState {
 
 function simulateBallOutcome() {
   const rand = Math.random();
-  if (rand < 0.04) return { runs: 1, extras: 1, extraType: "wide", wicket: false, isLegal: false };
+  if (rand < 0.04) return { runs: 0, extras: 1, extraType: "wide", wicket: false, isLegal: false };
   if (rand < 0.08) return { runs: 0, extras: 1, extraType: "no-ball", wicket: false, isLegal: false };
   if (rand > 0.92) {
     const types = ["bowled", "caught", "lbw", "run out", "stumped"];
@@ -83,27 +83,42 @@ export async function startSimulator(matchId: string): Promise<void> {
     simulators.delete(matchId);
   }
 
+  const match = await prisma.match.findUniqueOrThrow({ where: { id: matchId } });
   const lastBall = await prisma.ball.findFirst({ where: { matchId }, orderBy: { seq: "desc" } });
   const startSeq = (lastBall?.seq || 0) + 1;
   const maxOvers = matchId === "demo" ? DEMO_MAX_OVERS : 20;
 
   let state: SimState;
-  if (lastBall) {
-    const allBalls = await prisma.ball.findMany({ where: { matchId }, orderBy: { seq: "asc" } });
+  if (lastBall && lastBall.cycle === match.currentCycle) {
+    const allBalls = await prisma.ball.findMany({ where: { matchId, cycle: match.currentCycle }, orderBy: { seq: "asc" } });
     state = buildState(startSeq, maxOvers);
     state.innings = lastBall.innings;
-    state.over = lastBall.over;
-    state.ball = lastBall.ball + 1;
-    if (state.ball > 6) { state.ball = 1; state.over++; }
-    state.wickets = allBalls.filter(b => b.innings === state.innings && b.wicket).length;
-    state.batsmanIdx = 2 + state.wickets;
-    state.strikerIdx = state.wickets % 2 === 0 ? 0 : 1;
-    state.nonStrikerIdx = state.wickets % 2 === 0 ? 1 : 0;
-    state.bowlerIdx = state.over;
+    if (state.innings === 2) { state.battingTeam = "team2"; state.bowlingTeam = "team1"; }
+    // Reconstruct the strike and legal-ball position from the current innings.
+    for (const delivery of allBalls.filter(b => b.innings === state.innings)) {
+      if (delivery.extraType === "wide" || delivery.extraType === "no-ball") continue;
+      state.ball++;
+      if (delivery.runs % 2 === 1) [state.strikerIdx, state.nonStrikerIdx] = [state.nonStrikerIdx, state.strikerIdx];
+      if (delivery.wicket) { state.wickets++; state.strikerIdx = state.batsmanIdx++; }
+      if (state.ball > 6) {
+        state.over++; state.ball = 1; state.bowlerIdx++;
+        [state.strikerIdx, state.nonStrikerIdx] = [state.nonStrikerIdx, state.strikerIdx];
+      }
+    }
+    if (state.over >= maxOvers || state.wickets >= 10) {
+      if (state.innings === 1) {
+        state = { ...buildState(startSeq, maxOvers), innings: 2, battingTeam: "team2", bowlingTeam: "team1" };
+      } else if (matchId === "demo") {
+        await prisma.match.update({ where: { id: matchId }, data: { currentCycle: { increment: 1 }, currentInnings: 1, status: "LIVE" } });
+        state = buildState(startSeq, maxOvers);
+      }
+    }
   } else {
     state = buildState(startSeq, maxOvers);
   }
 
+  const activeMatch = await prisma.match.findUniqueOrThrow({ where: { id: matchId } });
+  state.loop = activeMatch.currentCycle;
   states.set(matchId, state);
 
   const tick = async () => {
@@ -121,7 +136,7 @@ export async function startSimulator(matchId: string): Promise<void> {
       const { runs, extras, extraType, wicket, wicketType, isLegal } = simulateBallOutcome();
 
       const prevBalls = await prisma.ball.findMany({
-        where: { matchId, innings: st.innings },
+        where: { matchId, cycle: st.loop, innings: st.innings },
         select: { runs: true, extras: true, wicket: true },
       });
       const totalRuns = prevBalls.reduce((s, b) => s + b.runs + b.extras, 0) + runs + extras;
@@ -134,31 +149,10 @@ export async function startSimulator(matchId: string): Promise<void> {
 
       const fallback = deterministicCommentary({ batsmanName, bowlerName, runs, wicket, wicketType, extraType });
 
-      // Emit to connected clients immediately (before DB write)
-      emitBall(matchId, {
-        type: "ball",
-        id: `temp-${thisSeq}`,
-        matchId,
-        seq: thisSeq,
-        innings: thisInnings,
-        over: thisOver,
-        ball: thisBall,
-        batsmanName,
-        bowlerName,
-        runs,
-        extras,
-        extraType: extraType || null,
-        wicket,
-        wicketType: wicketType || null,
-        wicketPlayer: wicket ? batsmanName : null,
-        commentary: fallback,
-        createdAt: new Date().toISOString(),
-      });
-
       // Write to DB
       const ball = await prisma.ball.create({
         data: {
-          matchId, seq: thisSeq, innings: thisInnings, over: thisOver, ball: thisBall,
+          matchId, cycle: st.loop, seq: thisSeq, innings: thisInnings, over: thisOver, ball: thisBall,
           batsmanName, bowlerName, runs, extras,
           extraType: extraType || null, wicket,
           wicketType: wicketType || null,
@@ -167,13 +161,14 @@ export async function startSimulator(matchId: string): Promise<void> {
         },
       });
 
-      // AI commentary only when clients are watching — saves quota
-      const hasClients = getConnectedCount(matchId) > 0;
+      emitBall(matchId, { type: "ball", ...ball });
+
+      // Generate commentary asynchronously after the ball is persisted.
       generateCommentary({
         batsmanName, bowlerName, runs, extras, extraType,
         wicket, wicketType, over: thisOver, ball: thisBall,
         totalRuns, totalWickets,
-      }, hasClients)
+      }, true)
         .then(async (aiCommentary) => {
           if (aiCommentary !== fallback) {
             await prisma.ball.update({ where: { id: ball.id }, data: { commentary: aiCommentary } });
@@ -193,6 +188,7 @@ export async function startSimulator(matchId: string): Promise<void> {
           st.wickets++;
           st.strikerIdx = st.batsmanIdx++;
           if (st.wickets >= 10 || st.batsmanIdx > batting.batsmen.length) {
+            await scoreOverPredictions(matchId, st.innings, st.over, st.loop);
             await endInnings(matchId, st); return;
           }
         }
@@ -202,7 +198,7 @@ export async function startSimulator(matchId: string): Promise<void> {
           st.ball = 1;
           st.bowlerIdx++;
           [st.strikerIdx, st.nonStrikerIdx] = [st.nonStrikerIdx, st.strikerIdx];
-          await scoreOverPredictions(matchId, st.innings, completedOver);
+          await scoreOverPredictions(matchId, st.innings, completedOver, st.loop);
           emitBall(matchId, { type: "leaderboard_update", over: completedOver });
           if (st.over >= st.maxOvers) {
             await endInnings(matchId, st); return;
@@ -236,7 +232,7 @@ async function endInnings(matchId: string, st: SimState): Promise<void> {
 
   if (st.innings === 1) {
     // Generate innings summary
-    const balls = await prisma.ball.findMany({ where: { matchId, innings: 1 }, orderBy: { seq: "asc" } });
+    const balls = await prisma.ball.findMany({ where: { matchId, cycle: st.loop, innings: 1 }, orderBy: { seq: "asc" } });
     const sc = computeScorecard(balls);
     const inn1 = sc["1"];
     if (inn1) {
@@ -255,6 +251,7 @@ async function endInnings(matchId: string, st: SimState): Promise<void> {
     // Start 2nd innings
     const batting: keyof typeof TEAMS = st.battingTeam === "team1" ? "team2" : "team1";
     const bowling: keyof typeof TEAMS = st.bowlingTeam === "team1" ? "team2" : "team1";
+    await prisma.match.update({ where: { id: matchId }, data: { currentInnings: 2 } });
     states.set(matchId, {
       innings: 2, over: 0, ball: 1, seq: st.seq,
       battingTeam: batting, bowlingTeam: bowling,
@@ -266,26 +263,13 @@ async function endInnings(matchId: string, st: SimState): Promise<void> {
     emitBall(matchId, { type: "match_complete", matchId });
 
     if (matchId === "demo") {
-      // Reset demo match — write first ball of new loop BEFORE deleting old ones
-      // to avoid a window where /balls?since=0 returns empty
-      setTimeout(async () => {
-        try {
-          await prisma.match.update({ where: { id: "demo" }, data: { status: "LIVE" } });
-          // Start fresh state at seq=1
-          const newState = buildState(1, DEMO_MAX_OVERS);
-          newState.loop = st.loop + 1;
-          states.set(matchId, newState);
-
-          // Delete old balls AFTER state is ready (simulator will write seq=1 on next tick)
-          await prisma.ball.deleteMany({ where: { matchId: "demo" } });
-          resetSeqCache("demo");
-
-          emitBall(matchId, { type: "match_reset", loop: newState.loop });
-          console.log(`[simulator] demo match reset (loop ${newState.loop})`);
-        } catch (err) {
-          console.error("[simulator] demo reset error:", err);
-        }
-      }, 5000);
+      const updated = await prisma.match.update({
+        where: { id: matchId }, data: { status: "LIVE", currentInnings: 1, currentCycle: { increment: 1 } }
+      });
+      const next = buildState(st.seq, DEMO_MAX_OVERS);
+      next.loop = updated.currentCycle;
+      states.set(matchId, next);
+      emitBall(matchId, { type: "match_reset", cycle: next.loop });
     } else {
       stopSimulator(matchId);
     }

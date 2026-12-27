@@ -23,9 +23,15 @@ router.post("/", authenticate, async (req: AuthRequest, res: Response): Promise<
       return;
     }
 
+    if (!Number.isInteger(innings) || ![1, 2].includes(Number(innings)) || !Number.isInteger(over) || Number(over) < 0) {
+      res.status(400).json({ error: "Invalid innings or over" }); return;
+    }
+    const match = await prisma.match.findUnique({ where: { id: matchId } });
+    if (!match) { res.status(404).json({ error: "Match not found" }); return; }
+    const cycle = match.currentCycle;
     // Check if the over has already started (locked)
     const overBall = await prisma.ball.findFirst({
-      where: { matchId, innings: Number(innings), over: Number(over) },
+      where: { matchId, cycle, innings: Number(innings), over: Number(over) },
     });
     if (overBall) {
       res.status(409).json({ error: "This over has already started. Predictions are locked." });
@@ -35,9 +41,10 @@ router.post("/", authenticate, async (req: AuthRequest, res: Response): Promise<
     // One prediction per fan per over
     const existing = await prisma.prediction.findUnique({
       where: {
-        userId_matchId_innings_over: {
+        userId_matchId_cycle_innings_over: {
           userId,
           matchId,
+          cycle,
           innings: Number(innings),
           over: Number(over),
         },
@@ -49,7 +56,7 @@ router.post("/", authenticate, async (req: AuthRequest, res: Response): Promise<
     }
 
     const prediction = await prisma.prediction.create({
-      data: { userId, matchId, innings: Number(innings), over: Number(over), bucket },
+      data: { userId, matchId, cycle, innings: Number(innings), over: Number(over), bucket },
     });
 
     res.status(201).json({ prediction });
@@ -90,9 +97,9 @@ router.get("/leaderboard", async (req: Request, res: Response): Promise<void> =>
 });
 
 // Called internally after each over completes to score predictions
-export async function scoreOverPredictions(matchId: string, innings: number, over: number): Promise<void> {
+export async function scoreOverPredictions(matchId: string, innings: number, over: number, cycle = 0): Promise<void> {
   try {
-    const balls = await prisma.ball.findMany({ where: { matchId, innings, over } });
+    const balls = await prisma.ball.findMany({ where: { matchId, cycle, innings, over } });
     const overRuns = balls.reduce((sum, b) => sum + b.runs + b.extras, 0);
     const actualBucket = getRunBucket(overRuns);
 

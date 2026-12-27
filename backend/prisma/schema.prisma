@@ -30,6 +30,7 @@ model Match {
   team2       String
   status      MatchStatus  @default(SCHEDULED)
   currentInnings Int       @default(1)
+  currentCycle Int         @default(0)
   createdAt   DateTime     @default(now())
   balls       Ball[]
   predictions Prediction[]
@@ -46,6 +47,7 @@ model Ball {
   id          String   @id @default(cuid())
   matchId     String
   seq         Int
+  cycle       Int      @default(0)
   innings     Int
   over        Int
   ball        Int
@@ -69,6 +71,7 @@ model Prediction {
   id        String   @id @default(cuid())
   userId    String
   matchId   String
+  cycle     Int      @default(0)
   innings   Int
   over      Int
   bucket    String
@@ -78,7 +81,7 @@ model Prediction {
   user      User     @relation(fields: [userId], references: [id])
   match     Match    @relation(fields: [matchId], references: [id])
 
-  @@unique([userId, matchId, innings, over])
+  @@unique([userId, matchId, cycle, innings, over])
 }
 
 model Chat {

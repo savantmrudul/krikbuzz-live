@@ -22,7 +22,7 @@ router.post("/", authenticate, async (req: AuthRequest, res: Response): Promise<
     if (!match) { res.status(404).json({ error: "Match not found" }); return; }
 
     const balls = await prisma.ball.findMany({
-      where: { matchId },
+      where: { matchId, cycle: match.currentCycle },
       orderBy: { seq: "asc" },
     });
 

@@ -26,7 +26,7 @@ app.use(express.urlencoded({ extended: true }));
 
 // Health check
 app.get("/api/health", (_req, res) => {
-  res.json({ status: "ok", ts: new Date().toISOString() });
+  res.json({ status: "ok" });
 });
 
 // Routes

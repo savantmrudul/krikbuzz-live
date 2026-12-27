@@ -26,8 +26,9 @@ router.get("/:id", async (req: Request, res: Response): Promise<void> => {
   try {
     const match = await prisma.match.findUnique({ where: { id: pid(req) } });
     if (!match) { res.status(404).json({ error: "Match not found" }); return; }
-    const balls = await prisma.ball.findMany({ where: { matchId: pid(req) }, orderBy: { seq: "asc" } });
-    res.json({ match, scorecard: computeScorecard(balls) });
+    const balls = await prisma.ball.findMany({ where: { matchId: pid(req), cycle: match.currentCycle }, orderBy: { seq: "asc" } });
+    const latest = await prisma.ball.findFirst({ where: { matchId: pid(req) }, orderBy: { seq: "desc" }, select: { seq: true } });
+    res.json({ match, scorecard: computeScorecard(balls), latestSeq: latest?.seq ?? 0 });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Internal server error" });
@@ -39,7 +40,7 @@ router.get("/:id/balls", async (req: Request, res: Response): Promise<void> => {
   try {
     const since = parseInt(req.query.since as string) || 0;
     const balls = await prisma.ball.findMany({
-      where: { matchId: pid(req), seq: { gt: since } },
+      where: { matchId: pid(req), seq: { gt: since }, ...(req.query.cycle !== undefined && Number.isSafeInteger(Number(req.query.cycle)) ? { cycle: Number(req.query.cycle) } : {}) },
       orderBy: { seq: "asc" },
     });
     res.json({ balls });
@@ -52,7 +53,9 @@ router.get("/:id/balls", async (req: Request, res: Response): Promise<void> => {
 // GET /api/matches/:id/scorecard
 router.get("/:id/scorecard", async (req: Request, res: Response): Promise<void> => {
   try {
-    const balls = await prisma.ball.findMany({ where: { matchId: pid(req) }, orderBy: { seq: "asc" } });
+    const match = await prisma.match.findUnique({ where: { id: pid(req) } });
+    if (!match) { res.status(404).json({ error: "Match not found" }); return; }
+    const balls = await prisma.ball.findMany({ where: { matchId: pid(req), cycle: match.currentCycle }, orderBy: { seq: "asc" } });
     res.json({ scorecard: computeScorecard(balls) });
   } catch (err) {
     console.error(err);

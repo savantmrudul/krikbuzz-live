@@ -1,133 +1,70 @@
-import { Server as HttpServer } from "http";
+import { Server as HttpServer, IncomingMessage } from "http";
 import { WebSocketServer, WebSocket } from "ws";
-import { IncomingMessage } from "http";
 import { prisma } from "../lib/prisma";
 
+type Peer = { replaying: boolean; pending: Record<string, unknown>[]; lastSeq: number };
+const rooms = new Map<string, Map<WebSocket, Peer>>();
 let wss: WebSocketServer;
 
-const matchSockets: Map<string, Set<WebSocket>> = new Map();
-const latestSeqCache: Map<string, number> = new Map();
+function send(ws: WebSocket, peer: Peer, payload: Record<string, unknown>) {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  if (payload.type === "ball") {
+    if (typeof payload.seq !== "number" || payload.seq <= peer.lastSeq) return;
+    peer.lastSeq = payload.seq;
+  }
+  try { ws.send(JSON.stringify(payload)); } catch { ws.terminate(); }
+}
 
-export function initWebSocket(httpServer: HttpServer): WebSocketServer {
-  wss = new WebSocketServer({
-    server: httpServer,
-    path: "/ws",
-    perMessageDeflate: false,
-    maxPayload: 64 * 1024,
-  });
-
+export function initWebSocket(server: HttpServer): WebSocketServer {
+  wss = new WebSocketServer({ server, path: "/ws", perMessageDeflate: false, maxPayload: 65536 });
   wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
     const url = new URL(req.url || "", "http://localhost");
     const matchId = url.searchParams.get("matchId");
-    const since = parseInt(url.searchParams.get("since") || "0") || 0;
-
-    if (!matchId) { ws.close(1008, "matchId required"); return; }
-
-    // Track per-socket highest seq seen (for dedup)
-    let highWaterSeq = since;
-
-    ws.on("close", () => { matchSockets.get(matchId)?.delete(ws); });
-    ws.on("error", () => { matchSockets.get(matchId)?.delete(ws); });
-
-    // Add to live room IMMEDIATELY — this is what gives <1ms spread on fan-out
-    if (!matchSockets.has(matchId)) matchSockets.set(matchId, new Set());
-    matchSockets.get(matchId)!.add(ws);
-
-    // Replay happens concurrently — the client deduplicates by seq
-    // We track highWaterSeq so we don't re-send balls already seen via live fan-out
-    const replayPromise = replayMissedBalls(ws, matchId, since, () => highWaterSeq);
-    replayPromise.catch(() => {});
+    const raw = url.searchParams.get("since") || "0";
+    const since = Number(raw);
+    if (!matchId || !/^\d+$/.test(raw) || !Number.isSafeInteger(since)) {
+      ws.close(1008, "Invalid matchId or since"); return;
+    }
+    const room = rooms.get(matchId) || new Map<WebSocket, Peer>();
+    rooms.set(matchId, room);
+    const peer: Peer = { replaying: true, pending: [], lastSeq: since };
+    room.set(ws, peer);
+    const remove = () => { room.delete(ws); if (!room.size) rooms.delete(matchId); };
+    ws.on("close", remove);
+    ws.on("error", remove);
+    void replay(ws, peer, matchId).catch(() => { ws.close(1011, "Replay failed"); });
   });
-
   return wss;
 }
 
-async function replayMissedBalls(
-  ws: WebSocket,
-  matchId: string,
-  since: number,
-  getHighWater?: () => number
-): Promise<void> {
-  const cachedLatest = latestSeqCache.get(matchId) || 0;
-
-  // Fast path: nothing to replay
-  if (since >= cachedLatest && cachedLatest > 0) {
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "connected", matchId, currentSeq: cachedLatest, replayed: 0 }));
-    }
-    return;
+async function replay(ws: WebSocket, peer: Peer, matchId: string) {
+  let count = 0;
+  while (ws.readyState === WebSocket.OPEN) {
+    const balls = await prisma.ball.findMany({
+      where: { matchId, seq: { gt: peer.lastSeq } }, orderBy: { seq: "asc" }, take: 500
+    });
+    for (const ball of balls) { send(ws, peer, { type: "ball", ...ball }); count++; }
+    if (balls.length < 500) break;
   }
-
-  const missed = await prisma.ball.findMany({
-    where: { matchId, seq: { gt: since } },
-    orderBy: { seq: "asc" },
-    take: 500,
-  });
-
-  for (const ball of missed) {
-    if (ws.readyState !== WebSocket.OPEN) return;
-    // Skip balls already delivered via live fan-out
-    const hw = getHighWater ? getHighWater() : 0;
-    if (ball.seq <= hw) continue;
-    ws.send(JSON.stringify({ type: "ball", ...ball, createdAt: ball.createdAt.toISOString() }));
-  }
-
-  if (ws.readyState === WebSocket.OPEN) {
-    const latestReplayed = missed.length > 0 ? missed[missed.length - 1].seq : since;
-    ws.send(JSON.stringify({
-      type: "connected",
-      matchId,
-      currentSeq: latestReplayed,
-      replayed: missed.length,
-    }));
-  }
+  if (ws.readyState !== WebSocket.OPEN) return;
+  send(ws, peer, { type: "connected", matchId, currentSeq: peer.lastSeq, replayed: count });
+  // No awaits here: live events cannot interleave with the queue flush.
+  for (const payload of peer.pending) send(ws, peer, payload);
+  peer.pending = [];
+  peer.replaying = false;
 }
 
-export function getWss(): WebSocketServer {
-  if (!wss) throw new Error("WebSocket server not initialized");
-  return wss;
-}
-
-export function getConnectedCount(matchId: string): number {
-  return matchSockets.get(matchId)?.size || 0;
-}
-
-// Reset seq cache for a match (called on demo loop reset)
-export function resetSeqCache(matchId: string): void {
-  latestSeqCache.set(matchId, 0);
-}
-
-// Warm the seq cache for a match (call on server boot)
-export async function warmSeqCache(matchId: string): Promise<void> {
-  const last = await prisma.ball.findFirst({
-    where: { matchId },
-    orderBy: { seq: "desc" },
-    select: { seq: true },
-  });
-  if (last) latestSeqCache.set(matchId, last.seq);
-}
-
-export function emitBall(matchId: string, payload: Record<string, unknown>): void {
-  if (payload.type === "ball" && typeof payload.seq === "number") {
-    latestSeqCache.set(matchId, payload.seq as number);
-  }
-  const sockets = matchSockets.get(matchId);
-  if (!sockets || sockets.size === 0) return;
-  const msg = JSON.stringify(payload);
-  for (const ws of sockets) {
-    if (ws.readyState === WebSocket.OPEN) {
-      try { ws.send(msg); } catch {}
-    }
+export function getWss() { return wss; }
+export function getConnectedCount(matchId: string) { return rooms.get(matchId)?.size || 0; }
+export function warmSeqCache(_matchId: string): Promise<void> { return Promise.resolve(); }
+export function emitBall(matchId: string, payload: Record<string, unknown>) {
+  for (const [ws, peer] of rooms.get(matchId) || []) {
+    if (peer.replaying) {
+      if (peer.pending.length >= 2000) { ws.close(1013, "Replay queue full"); continue; }
+      peer.pending.push(payload);
+    } else send(ws, peer, payload);
   }
 }
-
-export function emitChat(matchId: string, payload: Record<string, unknown>): void {
-  const sockets = matchSockets.get(matchId);
-  if (!sockets || sockets.size === 0) return;
-  const msg = JSON.stringify({ type: "chat", ...payload });
-  for (const ws of sockets) {
-    if (ws.readyState === WebSocket.OPEN) {
-      try { ws.send(msg); } catch {}
-    }
-  }
+export function emitChat(matchId: string, payload: Record<string, unknown>) {
+  emitBall(matchId, { type: "chat", ...payload });
 }

@@ -6,10 +6,11 @@ async function main() {
   console.log("🌱 Seeding database...");
 
   // Always re-hash on seed so passwords are guaranteed correct
-  const adminHash = await bcrypt.hash("Admin@123456", 12);
+  const adminPassword = process.env.ADMIN_SEED_PASSWORD || (process.env.NODE_ENV === "production" ? undefined : "Admin@123456");
+  const adminHash = adminPassword ? await bcrypt.hash(adminPassword, 12) : undefined;
   const fanHash = await bcrypt.hash("Fan@123456", 12);
 
-  await prisma.user.upsert({
+  if (adminHash) await prisma.user.upsert({
     where: { email: "admin@krikbuzz.live" },
     update: { password: adminHash, role: "ADMIN" },
     create: { email: "admin@krikbuzz.live", name: "Admin", password: adminHash, role: "ADMIN" },
@@ -34,7 +35,7 @@ async function main() {
   });
 
   console.log("✅ Seed complete");
-  console.log("   Admin : admin@krikbuzz.live / Admin@123456");
+  if (adminHash) console.log("   Admin: admin@krikbuzz.live (configured seed password)");
   console.log("   Fan   : fan@krikbuzz.live   / Fan@123456");
 }
 
