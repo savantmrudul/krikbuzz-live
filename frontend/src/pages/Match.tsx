@@ -1,9 +1,10 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams, Link } from "react-router-dom";
-import { Activity, ArrowLeft } from "lucide-react";
+import { Activity, ArrowLeft, LayoutDashboard, MessageCircle, Sparkles, Target } from "lucide-react";
 import { api, getUser, clearToken } from "../lib/api";
 import { useSocket } from "../hooks/useSocket";
 import { Scoreboard } from "../components/Scoreboard";
+import { MatchOverview } from "../components/MatchOverview";
 import { BallFeed } from "../components/BallFeed";
 import { PredictionPanel } from "../components/PredictionPanel";
 import { Leaderboard } from "../components/Leaderboard";
@@ -11,6 +12,11 @@ import { Chat } from "../components/Chat";
 import { AskMatch } from "../components/AskMatch";
 
 type TabId = "feed" | "predict" | "chat" | "ask";
+
+function TabSymbol({ tab }: { tab: TabId }) {
+  const Icon = { feed: LayoutDashboard, predict: Target, chat: MessageCircle, ask: Sparkles }[tab];
+  return <Icon size={19} aria-hidden="true" />;
+}
 
 interface Ball {
   seq: number;
@@ -71,6 +77,7 @@ export function Match() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>("feed");
+  const [isDesktop, setIsDesktop] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
   const [connected, setConnected] = useState(false);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [cachedOnly, setCachedOnly] = useState(false);
@@ -81,6 +88,14 @@ export function Match() {
   const lastSeqRef = useRef(0);
   const cycleRef = useRef(0);
   const user = getUser();
+
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 1024px)");
+    const update = () => setIsDesktop(media.matches);
+    media.addEventListener("change", update);
+    update();
+    return () => media.removeEventListener("change", update);
+  }, []);
 
   // Online/offline detection
   useEffect(() => {
@@ -253,23 +268,23 @@ export function Match() {
     );
   }
 
-  const RightPanel = () => (
+  const rightPanel = (
     <div className="flex flex-col h-full">
       {/* Tab bar */}
-      <div className="flex border-b border-[#1a3a5f]/40 bg-[#0d1f33]" role="tablist">
-        {TABS.map((tab) => (
+      <div className="match-tabs flex border-b border-[#1a3a5f]/40 bg-[#0d1f33]" role="tablist" aria-label="Match sections">
+        {[{ id: "feed" as const, label: "Overview", emoji: "🏟️" }, ...TABS].map((tab) => (
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
             role="tab"
             aria-selected={activeTab === tab.id}
-            className={`flex-1 py-3 text-xs font-medium transition-all flex flex-col items-center gap-0.5 ${
+            className={`match-tab flex-1 py-3 text-xs font-medium transition-all flex flex-col items-center gap-0.5 ${
               activeTab === tab.id
                 ? "text-[#60b4ff] border-b-2 border-[#60b4ff] bg-[#1a3a6e]/20"
                 : "text-[#5a8ab4] hover:text-white"
             }`}
           >
-            <span>{tab.emoji}</span>
+            <TabSymbol tab={tab.id} />
             <span>{tab.label}</span>
           </button>
         ))}
@@ -277,6 +292,7 @@ export function Match() {
 
       {/* Tab content */}
       <div className="flex-1 overflow-y-auto">
+        {activeTab === "feed" && <MatchOverview title={match.title} status={match.status} score={scorecard["2"] || scorecard["1"]} lastBall={lastBall} onSelect={setActiveTab} />}
         {activeTab === "predict" && (
           <div className="p-4 space-y-4">
             {user ? (
@@ -365,7 +381,7 @@ export function Match() {
           MOBILE layout  (< lg)
           Sticky scoreboard → scrollable feed → bottom tab bar
       ══════════════════════════════════════════ */}
-      <div className="lg:hidden flex flex-col flex-1">
+      {!isDesktop && <div className="lg:hidden flex flex-col flex-1">
 
         {/* Sticky scoreboard on mobile */}
         <div className="sticky top-[49px] z-10 px-3 pt-3 pb-2 bg-[#0f1923]">
@@ -374,7 +390,7 @@ export function Match() {
 
         {/* Scrollable content area */}
         <div className="flex-1 overflow-y-auto px-3 pb-20">
-          {activeTab === "predict" && (
+        {activeTab === "predict" && (
             <div className="space-y-4 py-3">
               {user ? (
                 <PredictionPanel
@@ -425,19 +441,20 @@ export function Match() {
                 activeTab === tab.id ? "text-[#60b4ff]" : "text-[#5a8ab4]"
               }`}
             >
-              <span className="text-base leading-none">{tab.emoji}</span>
+              <TabSymbol tab={tab.id} />
               <span>{tab.label}</span>
             </button>
           ))}
         </nav>
-      </div>
+      </div>}
+
 
       {/* ══════════════════════════════════════════
           DESKTOP layout  (lg+)
           Left column: Scoreboard + Ball Feed
           Right column: Tabbed panel (Predict / Chat / Ask)
       ══════════════════════════════════════════ */}
-      <div className="hidden lg:flex flex-1 max-w-screen-xl mx-auto w-full px-4 py-4 gap-4 items-start">
+      {isDesktop && <div className="hidden lg:flex flex-1 max-w-screen-xl mx-auto w-full px-4 py-4 gap-4 items-start">
 
         {/* Left column */}
         <div className="flex flex-col gap-4 w-[420px] flex-shrink-0">
@@ -451,9 +468,9 @@ export function Match() {
 
         {/* Right column — tabbed panel */}
         <div className="match-side-panel flex-1 min-w-0 bg-[#0d1f33] rounded-2xl border border-[#1a3a5f]/40 overflow-hidden sticky top-[61px]" style={{ maxHeight: "calc(100vh - 77px)" }}>
-          <RightPanel />
+          {rightPanel}
         </div>
-      </div>
+      </div>}
     </div>
   );
 }
