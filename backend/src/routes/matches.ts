@@ -2,7 +2,7 @@ import { Router, Request, Response } from "express";
 import { prisma } from "../lib/prisma";
 import { authenticate, requireAdmin, AuthRequest } from "../middleware/auth";
 import { computeScorecard } from "../lib/scorecard";
-import { startSimulator, stopSimulator } from "../simulator/ballSimulator";
+import { startManagedSimulator, stopManagedSimulator } from "../simulator/coordinator";
 
 const router = Router();
 const pid = (req: Request): string => req.params.id as string;
@@ -106,7 +106,7 @@ router.post("/:id/simulate", authenticate, requireAdmin, async (req: AuthRequest
     const matchId = pid(req);
 
     if (action === "stop") {
-      stopSimulator(matchId);
+      await stopManagedSimulator(matchId);
       res.json({ status: "stopped" });
       return;
     }
@@ -115,7 +115,7 @@ router.post("/:id/simulate", authenticate, requireAdmin, async (req: AuthRequest
     if (!match) { res.status(404).json({ error: "Match not found" }); return; }
 
     await prisma.match.update({ where: { id: matchId }, data: { status: "LIVE" } });
-    await startSimulator(matchId);
+    await startManagedSimulator(matchId);
     res.json({ status: "started", matchId });
   } catch (err) {
     console.error(err);

@@ -3,14 +3,15 @@ import express from "express";
 import { createServer } from "http";
 import cors from "cors";
 import path from "path";
-import { initWebSocket, warmSeqCache } from "./ws/hub";
+import { initWebSocket, deliverLocal, disconnectAll } from "./ws/hub";
+import { initRedis, redisReady, closeRedis } from "./redis/bus";
 import authRouter from "./routes/auth";
 import matchesRouter from "./routes/matches";
 import predictionsRouter from "./routes/predictions";
 import chatRouter from "./routes/chat";
 import askRouter from "./routes/ask";
 import { prisma } from "./lib/prisma";
-import { startSimulator } from "./simulator/ballSimulator";
+import { initializeSimulators, closeSimulators } from "./simulator/coordinator";
 
 const app = express();
 const httpServer = createServer(app);
@@ -27,6 +28,10 @@ app.use(express.urlencoded({ extended: true }));
 // Health check
 app.get("/api/health", (_req, res) => {
   res.json({ status: "ok" });
+});
+
+app.get("/api/ready", (_req, res) => {
+  res.status(redisReady() ? 200 : 503).json({ status: redisReady() ? "ready" : "unavailable" });
 });
 
 // Routes
@@ -58,31 +63,39 @@ initWebSocket(httpServer);
 
 const PORT = parseInt(process.env.PORT || "4000");
 
-httpServer.listen(PORT, async () => {
+async function main() {
+  await initRedis(deliverLocal, disconnectAll);
   console.log(`🏏 KrikBuzz backend running on port ${PORT}`);
 
   try {
-    let demoMatch = await prisma.match.findUnique({ where: { id: "demo" } });
-    if (!demoMatch) {
-      demoMatch = await prisma.match.create({
-        data: {
-          id: "demo",
-          title: "India vs Australia — T20 Showdown",
-          team1: "India",
-          team2: "Australia",
-          status: "LIVE",
-        },
-      });
-      console.log("✅ Demo match created");
-    } else {
-      await prisma.match.update({ where: { id: "demo" }, data: { status: "LIVE" } });
-    }
-    await startSimulator("demo");
-    await warmSeqCache("demo");
+    await prisma.match.upsert({
+      where: { id: "demo" },
+      update: {},
+      create: {
+        id: "demo", title: "India vs Australia — T20 Showdown",
+        team1: "India", team2: "Australia", status: "LIVE"
+      }
+    });
+    await initializeSimulators();
     console.log("✅ Demo simulator started");
   } catch (err) {
-    console.error("Failed to start demo simulator", err);
+    console.error("Failed to start demo simulator", err); throw err;
   }
-});
+  httpServer.listen(PORT);
+}
+
+void main().catch(err => { console.error("Startup failed", err); closeRedis(); void prisma.$disconnect(); process.exitCode = 1; });
+let stopping = false;
+async function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  disconnectAll();
+  await closeSimulators();
+  closeRedis();
+  httpServer.close();
+  await prisma.$disconnect();
+}
+process.on("SIGTERM", () => { void shutdown(); });
+process.on("SIGINT", () => { void shutdown(); });
 
 export default app;

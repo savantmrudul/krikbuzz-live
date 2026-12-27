@@ -65,3 +65,16 @@ The original project documented Kiro with Claude for initial implementation. Cod
 KrikBuzz Live provides a live cricket scorecard, ball feed, predictions, chat and grounded match questions.
 React and Express connect through WebSockets and PostgreSQL, with asynchronous AI commentary and ordered replay.
 Next I would add Redis-backed fan-out and shared rate limits, then load-test multiple instances.
+
+## Redis scaling (G1)
+
+For one instance, Redis is optional. For two or more, set the same REDIS_URL, REDIS_PREFIX and DATABASE_URL on every instance. Use a private Redis endpoint, with TLS when supported. Each instance subscribes to the event channel and forwards events to its own WebSocket clients. The simulator uses a renewable Redis lease per match, so only one instance produces deliveries. If the owner crashes, another takes over after the lease expires. A Redis interruption closes sockets so clients reconnect and replay from PostgreSQL.
+
+~~~sh
+REDIS_URL=redis://localhost:6379
+REDIS_PREFIX=krikbuzz
+~~~
+
+On Railway, add a Redis service, set REDIS_URL to its private connection URL on the app service, and configure at least two app replicas. Both replicas must share PostgreSQL, JWT_SECRET and the AI configuration. Check /api/ready on each replica. Redis chat limits are shared across replicas. Use a distinct prefix per environment. The Lua scripts require a single Redis endpoint supporting multi-key operations.
+
+To run the Redis integration test against a dedicated test Redis instance, set REDIS_TEST_URL and run npm run test:redis --prefix backend. It starts two local WebSocket servers, checks cross-instance delivery and shared rate limits, then kills the lease owner and checks takeover. The test mocks PostgreSQL and the ball producer. A full deployment still needs a shared PostgreSQL integration test.

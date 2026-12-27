@@ -77,7 +77,9 @@ function deterministicCommentary(b: { batsmanName: string; bowlerName: string; r
   return `Dot ball. ${b.bowlerName} beats the bat.`;
 }
 
-export async function startSimulator(matchId: string): Promise<void> {
+export async function startSimulator(
+  matchId: string, canWrite: () => Promise<boolean> = async () => true, onComplete?: () => Promise<void>
+): Promise<void> {
   if (simulators.has(matchId)) {
     clearInterval(simulators.get(matchId)!);
     simulators.delete(matchId);
@@ -126,6 +128,7 @@ export async function startSimulator(matchId: string): Promise<void> {
     seqLocks.set(matchId, true);
 
     try {
+      if (!await canWrite()) return;
       const st = states.get(matchId);
       if (!st) return;
 
@@ -149,7 +152,8 @@ export async function startSimulator(matchId: string): Promise<void> {
 
       const fallback = deterministicCommentary({ batsmanName, bowlerName, runs, wicket, wicketType, extraType });
 
-      // Write to DB
+      // Recheck the lease after database reads and before committing a delivery.
+      if (!await canWrite()) return;
       const ball = await prisma.ball.create({
         data: {
           matchId, cycle: st.loop, seq: thisSeq, innings: thisInnings, over: thisOver, ball: thisBall,
@@ -161,7 +165,7 @@ export async function startSimulator(matchId: string): Promise<void> {
         },
       });
 
-      emitBall(matchId, { type: "ball", ...ball });
+      await emitBall(matchId, { type: "ball", ...ball });
 
       // Generate commentary asynchronously after the ball is persisted.
       generateCommentary({
@@ -189,7 +193,7 @@ export async function startSimulator(matchId: string): Promise<void> {
           st.strikerIdx = st.batsmanIdx++;
           if (st.wickets >= 10 || st.batsmanIdx > batting.batsmen.length) {
             await scoreOverPredictions(matchId, st.innings, st.over, st.loop);
-            await endInnings(matchId, st); return;
+            if (await canWrite()) await endInnings(matchId, st, onComplete); return;
           }
         }
         if (st.ball > 6) {
@@ -201,7 +205,7 @@ export async function startSimulator(matchId: string): Promise<void> {
           await scoreOverPredictions(matchId, st.innings, completedOver, st.loop);
           emitBall(matchId, { type: "leaderboard_update", over: completedOver });
           if (st.over >= st.maxOvers) {
-            await endInnings(matchId, st); return;
+            if (await canWrite()) await endInnings(matchId, st, onComplete); return;
           }
         }
       } else {
@@ -213,6 +217,7 @@ export async function startSimulator(matchId: string): Promise<void> {
       if (err && typeof err === "object" && "code" in err && (err as { code: string }).code === "P2002") {
         console.warn(`[simulator] seq collision on ${matchId}, re-syncing...`);
         const latest = await prisma.ball.findFirst({ where: { matchId }, orderBy: { seq: "desc" } });
+        if (!await canWrite()) return;
         const st = states.get(matchId);
         if (st && latest) st.seq = latest.seq + 1;
       } else {
@@ -226,7 +231,7 @@ export async function startSimulator(matchId: string): Promise<void> {
   simulators.set(matchId, setInterval(tick, 3000));
 }
 
-async function endInnings(matchId: string, st: SimState): Promise<void> {
+async function endInnings(matchId: string, st: SimState, onComplete?: () => Promise<void>): Promise<void> {
   const match = await prisma.match.findUnique({ where: { id: matchId } });
   if (!match) return;
 
@@ -272,6 +277,7 @@ async function endInnings(matchId: string, st: SimState): Promise<void> {
       emitBall(matchId, { type: "match_reset", cycle: next.loop });
     } else {
       stopSimulator(matchId);
+      await onComplete?.();
     }
   }
 }

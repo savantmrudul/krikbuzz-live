@@ -11,6 +11,7 @@
     "db:push": "prisma db push",
     "db:migrate": "prisma migrate deploy",
     "test": "npm run build && node --test test/core.test.cjs test/contract.test.cjs",
+    "test:redis": "npm run build && node --test test/redis.test.cjs",
     "postinstall": "prisma generate || exit 0"
   },
   "keywords": [],

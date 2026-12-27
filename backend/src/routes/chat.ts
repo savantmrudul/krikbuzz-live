@@ -74,7 +74,7 @@ router.post("/", authenticate, preModerate, chatRateLimiter, async (req: AuthReq
     const chat = await prisma.chat.create({ data: { matchId, userId, text: text.trim() } });
     const payload = { id: chat.id, matchId, text: chat.text, createdAt: chat.createdAt.toISOString(), user };
 
-    emitChat(matchId, payload);
+    await emitChat(matchId, payload);
     res.status(201).json({ chat: payload });
   } catch (err) {
     console.error(err);
