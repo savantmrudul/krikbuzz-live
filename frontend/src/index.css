@@ -382,21 +382,7 @@ body {
 
 .overview-actions { padding-top: .25rem; }
 .overview-actions h3 { font-size: 1rem; font-weight: 700; color: var(--text-hi); margin: .25rem 0 .9rem; }
-.overview-action-grid { display: flex; flex-direction: column; gap: .6rem; }
 
-.overview-action {
-  display: flex; align-items: center; gap: .9rem;
-  background: linear-gradient(135deg, rgba(14,45,26,.5) 0%, rgba(12,30,52,.5) 100%);
-  border: 1px solid rgba(26,90,50,.3); border-radius: 12px;
-  padding: .75rem 1rem; cursor: pointer; text-align: left; width: 100%;
-  transition: border-color .15s, background .15s;
-}
-.overview-action:hover { border-color: rgba(76,245,166,.4); background: rgba(76,245,166,.04); }
-.overview-action-art { flex-shrink: 0; width: 48px; }
-.overview-action-art .cricket-graphic { width: 48px; }
-.overview-action-title { display: flex; align-items: center; gap: 5px; font-size: .82rem; font-weight: 600; color: var(--text-hi); }
-.overview-action small { flex: 1; font-size: .72rem; color: var(--text-mid); }
-.overview-arrow { color: var(--accent); margin-left: auto; }
 
 /* ══════════════════════════════════════════════════════════════
    SCOREBOARD

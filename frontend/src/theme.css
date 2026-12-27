@@ -214,13 +214,27 @@ button, a { transition: color .2s, background-color .2s, border-color .2s, box-s
 .overview-delivery p { color: #d6e8ec; font-size: 13px; margin-top: 6px; line-height: 1.5; }
 .overview-actions { margin-top: 24px; }
 .overview-actions h3 { font-size: 21px; font-weight: 750; letter-spacing: -.035em; margin: 3px 0 12px; }
+.overview-actions { container-type: inline-size; }
 .overview-action-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.overview-action { position: relative; text-align: left; background: #142d37; border: 1px solid #2a4952; border-radius: 13px; padding: 12px; color: #e5f4f1; cursor: pointer; }
+.overview-action {
+  position: relative; display: flex; flex-direction: column; align-items: flex-start;
+  justify-content: flex-start; gap: 0; width: 100%; min-width: 0;
+  text-align: left; background: #142d37; border: 1px solid #2a4952;
+  border-radius: 13px; padding: 12px; color: #e5f4f1; cursor: pointer;
+}
 .overview-action:hover { border-color: #60ba93; transform: translateY(-3px); background: #193b3a; }
-.overview-action-art { display: block; width: 72px; margin-bottom: 7px; }
-.overview-action-title { display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 700; }
-.overview-action small { display: block; color: #9bb6c5; font-size: 11px; margin-top: 4px; }
-.overview-arrow { position: absolute; right: 10px; top: 12px; color: #73edbb; }
+.overview-action-art { display: block; flex: none; width: 64px; margin: 0 0 8px; }
+.overview-action-copy { display: block; min-width: 0; width: 100%; }
+.overview-action-title { display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 700; line-height: 1.35; }
+.overview-action-title svg { flex-shrink: 0; }
+.overview-action small { display: block; font-size: 12px; line-height: 1.45; color: #a9c2cf; margin-top: 4px; }
+.overview-arrow { position: absolute; right: 12px; top: 12px; color: #73edbb; }
+@container (max-width: 480px) {
+  .overview-action-grid { grid-template-columns: 1fr; }
+  .overview-action { display: grid; grid-template-columns: 56px minmax(0, 1fr) 16px; align-items: center; gap: 10px; }
+  .overview-action-art { width: 56px; margin: 0; }
+  .overview-arrow { position: static; }
+}
 @media (prefers-reduced-motion: reduce) {
   .overview-action:hover { transform: none; }
 }

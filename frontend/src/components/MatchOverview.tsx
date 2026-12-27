@@ -46,8 +46,7 @@ export function MatchOverview({ title, status, score, lastBall, onSelect }: Over
           ] as const).map(({ id, label, text, icon: Icon, art }) => (
             <button key={id} className="overview-action" onClick={() => onSelect(id)}>
               <span className="overview-action-art"><CricketGraphic kind={art} /></span>
-              <span className="overview-action-title"><Icon size={15} /> {label}</span>
-              <small>{text}</small>
+              <span className="overview-action-copy"><span className="overview-action-title"><Icon size={15} /> {label}</span><small>{text}</small></span>
               <ArrowRight size={15} className="overview-arrow" />
             </button>
           ))}
