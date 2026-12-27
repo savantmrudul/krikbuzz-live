@@ -142,3 +142,49 @@ button, a { transition: color .2s, background-color .2s, border-color .2s, box-s
 .match-screen .ball-dot { transition: transform .2s, box-shadow .2s; }
 .match-screen .ball-dot:hover { transform: scale(1.12); box-shadow: 0 0 14px #73edbb44; }
 .match-card { animation-fill-mode: backwards; }
+
+/* Cricket broadcast artwork */
+.home-hero {
+  grid-template-columns: .87fr 1.13fr;
+  min-height: 365px;
+  background: #101e32;
+  border-color: #37516a;
+}
+.home-hero::before { display: none; }
+.hero-copy { position: relative; z-index: 2; padding: clamp(25px, 4vw, 54px); }
+.broadcast-art { position: relative; align-self: stretch; min-height: 365px; overflow: hidden; background: #17344b; }
+.broadcast-art img { display: block; width: 100%; height: 100%; position: absolute; inset: 0; object-fit: cover; object-position: 58% center; animation: artwork-arrive .8s ease-out both; }
+.broadcast-art::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 12%; background: linear-gradient(90deg, #101e32, transparent); pointer-events: none; }
+.broadcast-label, .broadcast-corner { position: absolute; z-index: 1; color: #e0f2ff; background: #102538bb; border: 1px solid #7596ac88; border-radius: 6px; font-size: 9px; font-weight: 750; letter-spacing: .13em; padding: 6px 9px; backdrop-filter: blur(6px); }
+.broadcast-label { left: 16px; top: 15px; display: flex; align-items: center; gap: 6px; }
+.broadcast-label span { width: 6px; height: 6px; background: #ffad6b; border-radius: 50%; }
+.broadcast-corner { right: 15px; bottom: 15px; }
+.feature-item { padding: 10px 12px; min-height: 86px; gap: 9px; background: #102331; overflow: hidden; }
+.feature-illustration { display: block; flex: 0 0 78px; width: 78px; }
+.cricket-graphic { display: block; width: 100%; height: auto; transition: transform .25s ease; }
+.feature-item:hover .cricket-graphic { transform: translateY(-3px) rotate(-4deg); }
+.match-pitch-art { position: relative; overflow: hidden; border: 1px solid #2e6559; border-radius: 12px; margin: 14px 0 12px; background: #194b42; }
+.match-pitch-lines { position: absolute; inset: 0; opacity: .7; background: repeating-linear-gradient(115deg, #3e7e63 0 24px, #28634f 24px 48px); }
+.match-pitch-lines::after { content: ""; position: absolute; width: 100px; height: 54px; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(-12deg); border: 1px solid #b4dbb5; border-radius: 50%; }
+.match-pitch-art .match-teams { position: relative; justify-content: center; margin: 0; padding: 15px 8px; }
+.match-pitch-art .team-monogram { box-shadow: 0 4px 12px #092b27aa; background: #143c39; }
+.match-pitch-art .team-monogram.alt { background: #163e57; }
+.match-pitch-art .versus { color: #e4f6e7; }
+@keyframes artwork-arrive { from { opacity: .5; transform: scale(1.035); } to { opacity: 1; transform: scale(1); } }
+@media (max-width: 850px) {
+  .broadcast-art { min-height: 290px; }
+  .feature-illustration { flex-basis: 75px; width: 75px; }
+}
+@media (max-width: 620px) {
+  .home-hero { grid-template-columns: 1fr; }
+  .hero-copy { padding: 23px 22px 18px; }
+  .broadcast-art { min-height: 0; aspect-ratio: 920 / 520; }
+  .broadcast-art::after { display: none; }
+  .feature-item { min-height: 66px; padding: 7px; gap: 5px; }
+  .feature-illustration { flex-basis: 48px; width: 48px; }
+  .broadcast-label { top: 8px; left: 8px; }
+  .broadcast-corner { right: 8px; bottom: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .broadcast-art img { animation: none; }
+}

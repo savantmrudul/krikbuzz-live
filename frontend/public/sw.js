@@ -1,5 +1,5 @@
-const CACHE = "krikbuzz-shell-v2";
-const SHELL = ["/", "/index.html", "/manifest.json"];
+const CACHE = "krikbuzz-shell-v3";
+const SHELL = ["/", "/index.html", "/manifest.json", "/cricket-broadcast.svg", "/favicon.svg"];
 
 self.addEventListener("install", event => {
   event.waitUntil((async () => {
@@ -31,7 +31,7 @@ self.addEventListener("fetch", event => {
       (await caches.match("/index.html")) || new Response("Offline", { status: 503 })));
     return;
   }
-  if (url.pathname.startsWith("/assets/")) {
+  if (url.pathname.startsWith("/assets/") || url.pathname === "/cricket-broadcast.svg" || url.pathname === "/favicon.svg") {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE);
       const cached = await cache.match(request);
