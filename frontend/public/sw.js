@@ -1,71 +1,44 @@
-// KrikBuzz Live — Service Worker
-// Caches app shell for offline scorecard access
+const CACHE = "krikbuzz-shell-v2";
+const SHELL = ["/", "/index.html", "/manifest.json"];
 
-const CACHE = "krikbuzz-v1";
-const APP_SHELL = [
-  "/",
-  "/index.html",
-  "/manifest.json",
-];
-
-// Install — cache app shell
-self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(APP_SHELL))
-  );
-  self.skipWaiting();
+self.addEventListener("install", event => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await cache.addAll(SHELL);
+    const html = await (await cache.match("/index.html")).text();
+    const assets = [...html.matchAll(/(?:src|href)="([^"]+)"/g)]
+      .map(match => match[1]).filter(url => url.startsWith("/assets/"));
+    await cache.addAll(assets);
+    await self.skipWaiting();
+  })());
 });
 
-// Activate — delete old caches
-self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
-    )
-  );
-  self.clients.claim();
+self.addEventListener("activate", event => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(key => key.startsWith("krikbuzz-") && key !== CACHE).map(key => caches.delete(key)));
+    await self.clients.claim();
+  })());
 });
 
-// Fetch strategy:
-// - API requests: network-first, fall through to network error (no stale API data)
-// - Static assets: cache-first
-// - Navigation: network-first, fall back to cached index.html
-self.addEventListener("fetch", (event) => {
-  const url = new URL(event.request.url);
-
-  // Skip non-GET and WebSocket upgrade requests
-  if (event.request.method !== "GET") return;
-  if (url.pathname.startsWith("/ws")) return;
-
-  // API — always network, never serve stale
-  if (url.pathname.startsWith("/api")) return;
-
-  // Static assets (JS, CSS, images) — cache-first
-  if (url.pathname.match(/\.(js|css|svg|png|ico|woff2?)$/)) {
-    event.respondWith(
-      caches.match(event.request).then(
-        (cached) => cached || fetch(event.request).then((res) => {
-          if (res.ok) {
-            const clone = res.clone();
-            caches.open(CACHE).then((c) => c.put(event.request, clone));
-          }
-          return res;
-        })
-      )
-    );
+self.addEventListener("fetch", event => {
+  const request = event.request;
+  const url = new URL(request.url);
+  if (request.method !== "GET" || url.origin !== self.location.origin ||
+      url.pathname.startsWith("/api") || url.pathname.startsWith("/ws")) return;
+  if (request.mode === "navigate") {
+    event.respondWith(fetch(request).catch(async () =>
+      (await caches.match("/index.html")) || new Response("Offline", { status: 503 })));
     return;
   }
-
-  // Navigation (HTML) — network-first, offline fallback to index.html
-  event.respondWith(
-    fetch(event.request)
-      .then((res) => {
-        if (res.ok) {
-          const clone = res.clone();
-          caches.open(CACHE).then((c) => c.put(event.request, clone));
-        }
-        return res;
-      })
-      .catch(() => caches.match("/index.html").then((r) => r || new Response("Offline", { status: 503 })))
-  );
+  if (url.pathname.startsWith("/assets/")) {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE);
+      const cached = await cache.match(request);
+      if (cached) return cached;
+      const response = await fetch(request);
+      if (response.ok) await cache.put(request, response.clone());
+      return response;
+    })());
+  }
 });

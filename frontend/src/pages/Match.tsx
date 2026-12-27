@@ -72,6 +72,8 @@ export function Match() {
   const [activeTab, setActiveTab] = useState<TabId>("feed");
   const [connected, setConnected] = useState(false);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
+  const [cachedOnly, setCachedOnly] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [inningsSummary, setInningsSummary] = useState<string | null>(null);
   const [leaderboardRefresh, setLeaderboardRefresh] = useState(0);
   const [newChatMessage, setNewChatMessage] = useState<ChatMessage | null>(null);
@@ -90,38 +92,36 @@ export function Match() {
 
   // Persist scorecard + last 20 balls to localStorage for offline access
   useEffect(() => {
-    if (!id || balls.length === 0) return;
+    if (!id || !match || cachedOnly || balls.length === 0) return;
     try {
-      const cache = { matchId: id, scorecard, balls: balls.slice(-20), ts: Date.now() };
+      const cache = { matchId: id, match, scorecard, balls: balls.slice(-20), ts: Date.now() };
       localStorage.setItem(`krikbuzz_cache_${id}`, JSON.stringify(cache));
     } catch { /* storage full — ignore */ }
-  }, [id, scorecard, balls]);
-
-  // Restore from cache when offline
-  useEffect(() => {
-    if (!id || loading) return;
-    if (!isOnline && balls.length === 0) {
-      try {
-        const raw = localStorage.getItem(`krikbuzz_cache_${id}`);
-        if (raw) {
-          const cache = JSON.parse(raw) as { matchId: string; scorecard: Record<string, ScorecardInnings>; balls: Ball[] };
-          if (cache.balls.length > 0) {
-            setBalls(cache.balls);
-            setScorecard(cache.scorecard);
-          }
-        }
-      } catch { /* ignore */ }
-    }
-  }, [id, isOnline, loading, balls.length]);
+  }, [id, match, scorecard, balls, cachedOnly]);
 
   useEffect(() => {
     if (!id) return;
     setLoading(true);
     let cancelled = false;
     setError(null);
+    setCachedOnly(false);
     lastSeqRef.current = 0;
+    const restoreCache = () => {
+      try {
+        const raw = localStorage.getItem("krikbuzz_cache_" + id);
+        if (!raw) return false;
+        const cache = JSON.parse(raw) as { matchId: string; match?: MatchData; scorecard: Record<string, ScorecardInnings>; balls: Ball[] };
+        if (cache.matchId !== id || !cache.match || !cache.scorecard || !Array.isArray(cache.balls)) return false;
+        cycleRef.current = cache.match.currentCycle ?? 0;
+        setMatch(cache.match); setScorecard(cache.scorecard); setBalls(cache.balls);
+        lastSeqRef.current = cache.balls.at(-1)?.seq ?? 0;
+        setCachedOnly(true);
+        return true;
+      } catch { return false; }
+    }
     const load = async () => {
       try {
+        if (!isOnline) throw new Error("Offline");
         const result = await api.get<{ match: MatchData; scorecard: Record<string, ScorecardInnings>; latestSeq: number }>("/api/matches/" + id);
         const cycle = result.match.currentCycle ?? 0;
         const feed = await api.get<{ balls: Ball[] }>("/api/matches/" + id + "/balls?since=0&cycle=" + cycle);
@@ -132,12 +132,18 @@ export function Match() {
         const sorted = [...feed.balls].sort((a, b) => a.seq - b.seq);
         setBalls(sorted);
         lastSeqRef.current = sorted.at(-1)?.seq ?? result.latestSeq ?? 0;
-      } catch { if (!cancelled) setError("Failed to load match"); }
+      } catch { if (!cancelled && !restoreCache()) setError(isOnline ? "Failed to load match" : "No cached match available offline"); }
       finally { if (!cancelled) setLoading(false); }
     };
     void load();
     return () => { cancelled = true; };
-  }, [id]);
+  }, [id, isOnline, retry]);
+
+  useEffect(() => {
+    if (!cachedOnly || !isOnline) return;
+    const timer = setTimeout(() => setRetry(n => n + 1), 15000);
+    return () => clearTimeout(timer);
+  }, [cachedOnly, isOnline, retry]);
 
   const computeClientScorecard = useCallback((allBalls: Ball[]) => {
     const sc: Record<string, ScorecardInnings> = {};
@@ -171,7 +177,10 @@ export function Match() {
       return;
     }
     if ((ball.cycle ?? 0) < cycleRef.current) return;
-    if ((ball.cycle ?? 0) > cycleRef.current) cycleRef.current = ball.cycle!;
+    if ((ball.cycle ?? 0) > cycleRef.current) {
+      cycleRef.current = ball.cycle!;
+      setMatch(prev => prev ? { ...prev, currentCycle: ball.cycle } : prev);
+    }
     lastSeqRef.current = Math.max(lastSeqRef.current, ball.seq);
     setBalls((prev) => {
       prev = prev.filter(b => (b.cycle ?? 0) === cycleRef.current);
@@ -200,7 +209,7 @@ export function Match() {
     setLeaderboardRefresh((n) => n + 1);
   }, []);
 
-  useSocket(!loading && !error ? id || null : null, lastSeqRef.current, {
+  useSocket(!loading && !error && !cachedOnly ? id || null : null, lastSeqRef.current, {
     onBall: handleBall,
     onChat: handleChat,
     onConnected: handleConnected,
@@ -209,7 +218,9 @@ export function Match() {
     onDisconnected: () => setConnected(false),
     onReset: (data) => {
       if (typeof data.cycle === "number" && data.cycle > cycleRef.current) {
-        cycleRef.current = data.cycle; setBalls([]); setScorecard({}); setInningsSummary(null);
+        cycleRef.current = data.cycle;
+        setMatch(prev => prev ? { ...prev, currentCycle: Number(data.cycle) } : prev);
+        setBalls([]); setScorecard({}); setInningsSummary(null);
       }
     },
   });
@@ -234,7 +245,7 @@ export function Match() {
     return (
       <div className="min-h-screen flex items-center justify-center p-4">
         <div className="text-center">
-          <p className="text-red-400 text-sm mb-3">{error || "Match not found"}</p>
+          <p role="alert" className="text-red-400 text-sm mb-3">{error || "Match not found"}</p>
           <Link to="/" className="text-xs text-[#60b4ff] underline">← Back to matches</Link>
         </div>
       </div>
@@ -325,11 +336,11 @@ export function Match() {
       </header>
 
       {/* Offline banner */}
-      {!isOnline && (
+      {(!isOnline || cachedOnly) && (
         <div className="max-w-screen-xl mx-auto w-full px-4 pt-3">
-          <div className="bg-yellow-950/40 border border-yellow-500/40 rounded-2xl px-4 py-2.5 flex items-center gap-2">
+          <div role="status" className="bg-yellow-950/40 border border-yellow-500/40 rounded-2xl px-4 py-2.5 flex items-center gap-2">
             <span className="text-sm flex-shrink-0">📵</span>
-            <p className="text-xs text-yellow-300 font-medium">Offline — showing cached scorecard</p>
+            <p className="text-xs text-yellow-300 font-medium">Showing cached scorecard until the connection returns</p>
           </div>
         </div>
       )}

@@ -78,3 +78,7 @@ REDIS_PREFIX=krikbuzz
 On Railway, add a Redis service, set REDIS_URL to its private connection URL on the app service, and configure at least two app replicas. Both replicas must share PostgreSQL, JWT_SECRET and the AI configuration. Check /api/ready on each replica. Redis chat limits are shared across replicas. Use a distinct prefix per environment. The Lua scripts require a single Redis endpoint supporting multi-key operations.
 
 To run the Redis integration test against a dedicated test Redis instance, set REDIS_TEST_URL and run npm run test:redis --prefix backend. It starts two local WebSocket servers, checks cross-instance delivery and shared rate limits, then kills the lease owner and checks takeover. The test mocks PostgreSQL and the ball producer. A full deployment still needs a shared PostgreSQL integration test.
+
+## AI configuration
+
+Set GROQ_API_KEY or GEMINI_API_KEY in the server environment. Optional GROQ_MODEL or GEMINI_MODEL selects a model available to your account before the built-in fallbacks. Test commentary and Ask the Match on the deployed service with your actual key. The automated AI test uses a mocked provider.
