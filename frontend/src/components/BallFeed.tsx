@@ -43,13 +43,12 @@ function BallBadge({ ball }: { ball: Ball }) {
 }
 
 export function BallFeed({ balls, loading }: BallFeedProps) {
-  const bottomRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const userScrolledRef = useRef(false);
 
   useEffect(() => {
     if (!userScrolledRef.current) {
-      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+      containerRef.current?.scrollTo({ top: 0, behavior: "auto" });
     }
   }, [balls.length]);
 
@@ -90,10 +89,10 @@ export function BallFeed({ balls, loading }: BallFeedProps) {
         )}
 
         <div className="p-3 space-y-2">
-          {displayBalls.map((ball) => (
+          {displayBalls.map((ball, index) => (
             <div
               key={ball.seq}
-              className={`rounded-xl p-3 border ${getBallColor(ball)} flex gap-3 items-start`}
+              className={`rounded-xl p-3 border ${index === 0 ? "delivery-new" : ""} ${getBallColor(ball)} flex gap-3 items-start`}
             >
               <BallBadge ball={ball} />
               <div className="flex-1 min-w-0">
@@ -115,7 +114,7 @@ export function BallFeed({ balls, loading }: BallFeedProps) {
             </div>
           ))}
         </div>
-        <div ref={bottomRef} />
+
       </div>
     </div>
   );

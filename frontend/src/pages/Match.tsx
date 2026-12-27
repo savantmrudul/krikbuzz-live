@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams, Link } from "react-router-dom";
+import { Activity, ArrowLeft } from "lucide-react";
 import { api, getUser, clearToken } from "../lib/api";
 import { useSocket } from "../hooks/useSocket";
 import { Scoreboard } from "../components/Scoreboard";
@@ -308,11 +309,12 @@ export function Match() {
   );
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="match-screen min-h-screen flex flex-col">
       {/* ── Top header ── */}
-      <header className="sticky top-0 z-20 bg-[#0a1420]/95 backdrop-blur-md border-b border-[#1a3a5f]/30">
+      <header className="match-header sticky top-0 z-20 backdrop-blur-md border-b">
         <div className="max-w-screen-xl mx-auto px-4 py-3 flex items-center gap-3">
-          <Link to="/" className="text-[#5a8ab4] hover:text-white text-sm flex-shrink-0" aria-label="Back to home">←</Link>
+          <Link to="/" className="match-back" aria-label="Back to home"><ArrowLeft size={18} /></Link>
+          <span className="match-brand-mark" aria-hidden="true"><Activity size={18} /></span>
           <div className="flex-1 min-w-0">
             <span className="font-semibold text-white text-sm truncate block">{match.team1} vs {match.team2}</span>
           </div>
@@ -448,7 +450,7 @@ export function Match() {
         </div>
 
         {/* Right column — tabbed panel */}
-        <div className="flex-1 min-w-0 bg-[#0d1f33] rounded-2xl border border-[#1a3a5f]/40 overflow-hidden sticky top-[61px]" style={{ maxHeight: "calc(100vh - 77px)" }}>
+        <div className="match-side-panel flex-1 min-w-0 bg-[#0d1f33] rounded-2xl border border-[#1a3a5f]/40 overflow-hidden sticky top-[61px]" style={{ maxHeight: "calc(100vh - 77px)" }}>
           <RightPanel />
         </div>
       </div>

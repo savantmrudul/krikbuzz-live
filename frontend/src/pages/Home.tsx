@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api } from "../lib/api";
-import { getUser, clearToken } from "../lib/api";
+import { Activity, ArrowRight, BarChart3, MessageCircle, Sparkles, Target, Trophy } from "lucide-react";
+import { api, getUser, clearToken } from "../lib/api";
+import { Stadium } from "../components/Stadium";
 
 interface Match {
   id: string;
@@ -13,124 +14,102 @@ interface Match {
   _count?: { balls: number; chats: number };
 }
 
+function StatusBadge({ status }: { status: string }) {
+  if (status === "LIVE") return <span className="status-pill live-pill"><i /> Live now</span>;
+  if (status === "COMPLETED") return <span className="status-pill">Completed</span>;
+  return <span className="status-pill">Upcoming</span>;
+}
+
 export function Home() {
   const [matches, setMatches] = useState<Match[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const user = getUser();
   const navigate = useNavigate();
 
   useEffect(() => {
+    let cancelled = false;
     api.get<{ matches: Match[] }>("/api/matches")
-      .then((res) => setMatches(res.matches))
-      .catch(() => setError("Failed to load matches"))
-      .finally(() => setLoading(false));
-  }, []);
+      .then(res => { if (!cancelled) setMatches(res.matches); })
+      .catch(() => { if (!cancelled) setError(true); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [attempt]);
 
-  const statusBadge = (status: string) => {
-    if (status === "LIVE") return <span className="text-xs font-bold text-red-400 bg-red-950/40 px-2 py-0.5 rounded-full animate-pulse">🔴 LIVE</span>;
-    if (status === "COMPLETED") return <span className="text-xs text-green-400 bg-green-950/30 px-2 py-0.5 rounded-full">✅ Done</span>;
-    return <span className="text-xs text-[#5a8ab4] bg-[#1a2535]/60 px-2 py-0.5 rounded-full">🕐 Soon</span>;
-  };
+  const featured = matches.find(m => m.status === "LIVE") ?? matches[0];
+  const retry = () => { setError(false); setLoading(true); setAttempt(n => n + 1); };
 
   return (
-    <div className="min-h-screen">
-      {/* Header */}
-      <header className="sticky top-0 z-10 bg-[#0a1420]/95 backdrop-blur-md border-b border-[#1a3a5f]/30">
-        <div className="max-w-2xl mx-auto px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="text-xl">🏏</span>
-            <span className="font-bold text-white text-lg">KrikBuzz</span>
-            <span className="text-xs text-[#5a8ab4] hidden sm:block">Live</span>
-          </div>
-          <div className="flex items-center gap-2">
-            {user ? (
-              <>
-                <span className="text-xs text-[#7ba7d4] hidden sm:block">{user.name}</span>
-                <button
-                  onClick={() => { clearToken(); navigate("/auth"); }}
-                  className="text-xs text-[#5a8ab4] hover:text-white px-3 py-1.5 rounded-lg border border-[#1a3a5f]/50 hover:border-[#2a5a9e]/60 transition-colors"
-                >
-                  Logout
-                </button>
-              </>
-            ) : (
-              <Link
-                to="/auth"
-                className="text-xs text-white bg-[#1a3a6e] px-3 py-1.5 rounded-lg hover:bg-[#2a4a8e] transition-colors"
-              >
-                Log In
-              </Link>
-            )}
+    <div className="site-shell">
+      <header className="site-header">
+        <div className="site-header-inner">
+          <Link to="/" className="brand-lockup" aria-label="KrikBuzz Live home">
+            <span className="brand-mark"><Activity size={22} strokeWidth={2.7} /></span>
+            <span>KrikBuzz<span className="brand-live"> Live</span></span>
+          </Link>
+          <div className="header-actions">
+            <span className="header-caption"><span className="signal-dot" /> Cricket centre</span>
+            {user ? <>
+              <span className="user-name">{user.name}</span>
+              <button className="outline-action" onClick={() => { clearToken(); navigate("/auth"); }}>Log out</button>
+            </> : <Link className="outline-action" to="/auth">Log in <ArrowRight size={15} /></Link>}
           </div>
         </div>
       </header>
+      <main className="home-main">
+        <section className="home-hero">
+          <div className="hero-copy">
+            <div className="eyebrow"><span className="signal-dot" /> Live cricket experience</div>
+            <h1>Cricket, in <span>real time.</span></h1>
+            <p>Follow every delivery, make your predictions and talk cricket with fans as the match unfolds.</p>
+            <div className="hero-actions">
+              {featured && <Link to={"/match/" + featured.id} className="primary-action">Watch match <ArrowRight size={18} /></Link>}
+              {!featured && <a href="#matches" className="primary-action">Explore matches <ArrowRight size={18} /></a>}
+              <a href="#matches" className="hero-link">Match centre</a>
+            </div>
+          </div>
+          <Stadium />
+        </section>
 
-      <main className="max-w-2xl mx-auto px-4 py-6">
-        {/* Hero */}
-        <div className="mb-6 text-center">
-          <h2 className="text-xl font-bold text-white mb-1">Live Cricket Centre</h2>
-          <p className="text-sm text-[#5a8ab4]">Real-time scores · AI commentary · Fan predictions</p>
-        </div>
+        <section className="feature-strip" aria-label="App features">
+          {[
+            { icon: BarChart3, title: "Live scores", text: "Every ball, instantly" },
+            { icon: Target, title: "Predictions", text: "Play along and score" },
+            { icon: MessageCircle, title: "Fan chat", text: "Join the discussion" },
+            { icon: Sparkles, title: "AI insights", text: "Explore the match" },
+          ].map(({ icon: Icon, title, text }, i) => (
+            <div className="feature-item" key={title} style={{ animationDelay: (i * 65) + "ms" }}>
+              <span className="feature-icon"><Icon size={20} /></span>
+              <span><strong>{title}</strong><small>{text}</small></span>
+            </div>
+          ))}
+        </section>
 
-        {loading && (
-          <div className="space-y-3">
-            {[1, 2].map((i) => (
-              <div key={i} className="bg-[#0d1f33] rounded-2xl border border-[#1a3a5f]/40 p-5 animate-pulse">
-                <div className="h-4 bg-[#1a3a5f]/40 rounded w-3/4 mb-3" />
-                <div className="h-6 bg-[#1a3a5f]/40 rounded w-1/2" />
-              </div>
+        <section id="matches" className="matches-section">
+          <div className="section-heading">
+            <div><div className="section-kicker">Match centre</div><h2>Explore matches</h2></div>
+            {!loading && !error && <span className="match-count">{matches.length} matches</span>}
+          </div>
+          {loading && <div className="match-skeleton" aria-label="Loading matches" />}
+          {error && <div className="empty-card" role="alert">Could not load matches. <button className="text-action" onClick={retry}>Try again</button></div>}
+          {!loading && !error && matches.length === 0 && <div className="empty-card">No matches yet. Check back soon.</div>}
+          <div className="match-grid">
+            {matches.map((match, i) => (
+              <Link key={match.id} to={"/match/" + match.id} className="match-card" style={{ animationDelay: (i * 60) + "ms" }}>
+                <div className="match-card-top"><StatusBadge status={match.status} />{match.id === "demo" && <span className="demo-pill">Demo</span>}</div>
+                <div className="match-teams">
+                  <span className="team-monogram">{match.team1.slice(0, 3).toUpperCase()}</span>
+                  <span className="versus">VS</span>
+                  <span className="team-monogram alt">{match.team2.slice(0, 3).toUpperCase()}</span>
+                </div>
+                <h3>{match.title}</h3>
+                <p>{match.team1} vs {match.team2}</p>
+                <div className="match-card-footer"><span><Trophy size={14} /> {match._count ? match._count.balls + " deliveries" : "Match centre"}</span><ArrowRight size={18} /></div>
+              </Link>
             ))}
           </div>
-        )}
-
-        {error && (
-          <div className="bg-red-950/30 border border-red-500/30 rounded-2xl p-4 text-center">
-            <p className="text-sm text-red-400">{error}</p>
-          </div>
-        )}
-
-        {!loading && matches.length === 0 && !error && (
-          <div className="text-center py-12 text-[#5a8ab4]">
-            <div className="text-4xl mb-3">🏏</div>
-            <p className="text-sm">No matches yet.</p>
-          </div>
-        )}
-
-        <div className="space-y-3">
-          {matches.map((match) => (
-            <Link
-              key={match.id}
-              to={`/match/${match.id}`}
-              className="block bg-[#0d1f33] rounded-2xl border border-[#1a3a5f]/40 p-5 hover:border-[#2a5a9e]/60 transition-all hover:shadow-lg group"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 mb-2">
-                    {statusBadge(match.status)}
-                    {match.id === "demo" && (
-                      <span className="text-xs text-[#5a8ab4] bg-[#1a2535]/60 px-2 py-0.5 rounded-full">Demo</span>
-                    )}
-                  </div>
-                  <h3 className="font-semibold text-white text-sm group-hover:text-[#60b4ff] transition-colors">
-                    {match.title}
-                  </h3>
-                  <p className="text-xs text-[#5a8ab4] mt-1">
-                    {match.team1} vs {match.team2}
-                  </p>
-                </div>
-                <div className="text-right flex-shrink-0 text-xs text-[#5a8ab4]">
-                  {match._count && (
-                    <>
-                      <div>{match._count.balls} balls</div>
-                      <div>{match._count.chats} chats</div>
-                    </>
-                  )}
-                </div>
-              </div>
-            </Link>
-          ))}
-        </div>
+        </section>
       </main>
     </div>
   );

@@ -25,7 +25,7 @@ export function Auth() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4">
+    <div className="auth-screen min-h-screen flex items-center justify-center p-4">
       <div className="w-full max-w-sm">
         {/* Logo */}
         <div className="text-center mb-8">
@@ -34,7 +34,7 @@ export function Auth() {
           <p className="text-sm text-[#5a8ab4] mt-1">Live cricket, real-time predictions</p>
         </div>
 
-        <div className="bg-[#0d1f33] rounded-2xl border border-[#1a3a5f]/40 p-6">
+        <div className="auth-card bg-[#0d1f33] rounded-2xl border border-[#1a3a5f]/40 p-6">
           {/* Tabs */}
           <div className="flex gap-1 bg-[#0a1420] rounded-xl p-1 mb-6">
             {(["login", "signup"] as const).map((m) => (
@@ -112,10 +112,6 @@ export function Auth() {
               {loading ? "Please wait..." : mode === "login" ? "Log In" : "Create Account"}
             </button>
           </form>
-
-          <p className="text-xs text-[#3a5a7a] text-center mt-4">
-            Test: <span className="text-[#5a8ab4]">admin@krikbuzz.live / Admin@123456</span>
-          </p>
         </div>
       </div>
     </div>
